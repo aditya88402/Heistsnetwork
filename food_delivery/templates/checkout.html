@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{% block title %}Checkout - FoodExpress{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1>Checkout</h1>
+    
+    <div class="checkout-container">
+        <form id="checkout-form" class="checkout-form">
+            <h2>Delivery Information</h2>
+            
+            <div class="form-group">
+                <label for="customer_name">Full Name *</label>
+                <input type="text" id="customer_name" name="customer_name" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="customer_phone">Phone Number *</label>
+                <input type="tel" id="customer_phone" name="customer_phone" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="delivery_address">Delivery Address *</label>
+                <textarea id="delivery_address" name="delivery_address" rows="3" required></textarea>
+            </div>
+            
+            <div class="form-group">
+                <label>Select Location on Map (Optional)</label>
+                <div id="map" style="height: 300px; border-radius: 8px;"></div>
+                <p class="help-text">Click on the map to set your delivery location</p>
+            </div>
+            
+            <input type="hidden" id="delivery_lat" name="delivery_lat">
+            <input type="hidden" id="delivery_lng" name="delivery_lng">
+            
+            <h2>Order Summary</h2>
+            <div id="order-summary" class="order-summary"></div>
+            
+            <button type="submit" class="btn btn-primary btn-block">Place Order</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let map, marker;
+    let selectedLat = null, selectedLng = null;
+    
+    function initMap() {
+        map = L.map('map').setView([40.7128, -74.0060], 13);
+        
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        map.on('click', function(e) {
+            if (marker) {
+                map.removeLayer(marker);
+            }
+            
+            marker = L.marker([e.latlng.lat, e.latlng.lng]).addTo(map);
+            selectedLat = e.latlng.lat;
+            selectedLng = e.latlng.lng;
+            
+            document.getElementById('delivery_lat').value = selectedLat;
+            document.getElementById('delivery_lng').value = selectedLng;
+        });
+    }
+    
+    function loadOrderSummary() {
+        const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+        const summaryDiv = document.getElementById('order-summary');
+        
+        if (cart.length === 0) {
+            window.location.href = '/cart';
+            return;
+        }
+        
+        let subtotal = 0;
+        let html = '<div class="summary-items">';
+        
+        cart.forEach(item => {
+            const itemTotal = item.price * item.quantity;
+            subtotal += itemTotal;
+            html += `
+                <div class="summary-item">
+                    <span>${item.name} x ${item.quantity}</span>
+                    <span>$${itemTotal.toFixed(2)}</span>
+                </div>
+            `;
+        });
+        
+        const deliveryFee = 3.99;
+        const total = subtotal + deliveryFee;
+        
+        html += `
+            </div>
+            <div class="summary-row">
+                <span>Subtotal:</span>
+                <span>$${subtotal.toFixed(2)}</span>
+            </div>
+            <div class="summary-row">
+                <span>Delivery Fee:</span>
+                <span>$${deliveryFee.toFixed(2)}</span>
+            </div>
+            <div class="summary-row total">
+                <span>Total:</span>
+                <span>$${total.toFixed(2)}</span>
+            </div>
+        `;
+        
+        summaryDiv.innerHTML = html;
+    }
+    
+    document.getElementById('checkout-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+        const formData = new FormData(e.target);
+        
+        const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const total = subtotal + 3.99;
+        
+        const orderData = {
+            customer_name: formData.get('customer_name'),
+            customer_phone: formData.get('customer_phone'),
+            delivery_address: formData.get('delivery_address'),
+            delivery_lat: selectedLat,
+            delivery_lng: selectedLng,
+            total_amount: total,
+            items: cart
+        };
+        
+        try {
+            const response = await fetch('/api/orders', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(orderData)
+            });
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                localStorage.removeItem('cart');
+                updateCartCount();
+                window.location.href = `/track/${result.order_id}`;
+            } else {
+                alert('Failed to place order. Please try again.');
+            }
+        } catch (error) {
+            console.error('Error placing order:', error);
+            alert('Failed to place order. Please try again.');
+        }
+    });
+    
+    initMap();
+    loadOrderSummary();
+</script>
+{% endblock %}

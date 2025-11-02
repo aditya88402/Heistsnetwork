@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block title %}Menu - FoodExpress{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="restaurant-header" id="restaurant-header">
+        <div class="loading">Loading restaurant...</div>
+    </div>
+    
+    <section class="menu-section">
+        <h2>Menu</h2>
+        <div id="menu-grid" class="menu-grid">
+            <div class="loading">Loading menu...</div>
+        </div>
+    </section>
+</div>
+
+<div id="item-modal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <div id="modal-body"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const restaurantId = {{ restaurant_id }};
+    
+    async function loadRestaurant() {
+        try {
+            const response = await fetch(`/api/restaurant/${restaurantId}`);
+            const restaurant = await response.json();
+            
+            document.getElementById('restaurant-header').innerHTML = `
+                <h1>${restaurant.name}</h1>
+                <p>${restaurant.description}</p>
+                <div class="restaurant-meta">
+                    <span class="rating">⭐ ${restaurant.rating}</span>
+                    <span class="delivery-time">🕐 ${restaurant.delivery_time}</span>
+                    <span class="cuisine-badge">${restaurant.cuisine_type}</span>
+                </div>
+            `;
+        } catch (error) {
+            console.error('Error loading restaurant:', error);
+        }
+    }
+    
+    async function loadMenu() {
+        try {
+            const response = await fetch(`/api/restaurant/${restaurantId}/menu`);
+            const menuItems = await response.json();
+            
+            const grid = document.getElementById('menu-grid');
+            grid.innerHTML = '';
+            
+            menuItems.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'menu-item-card';
+                card.innerHTML = `
+                    <img src="${item.image_url}" alt="${item.name}">
+                    <div class="menu-item-info">
+                        <h3>${item.name} ${item.is_vegetarian ? '🌱' : ''}</h3>
+                        <p class="description">${item.description}</p>
+                        <div class="menu-item-footer">
+                            <span class="price">$${item.price.toFixed(2)}</span>
+                            <button class="btn btn-primary" onclick="addToCart(${item.id}, '${item.name}', ${item.price})">
+                                Add to Cart
+                            </button>
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        } catch (error) {
+            console.error('Error loading menu:', error);
+        }
+    }
+    
+    function addToCart(itemId, itemName, price) {
+        const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+        const existingItem = cart.find(item => item.menu_item_id === itemId);
+        
+        if (existingItem) {
+            existingItem.quantity++;
+        } else {
+            cart.push({
+                menu_item_id: itemId,
+                name: itemName,
+                price: price,
+                quantity: 1
+            });
+        }
+        
+        localStorage.setItem('cart', JSON.stringify(cart));
+        updateCartCount();
+        
+        showNotification('Item added to cart!');
+    }
+    
+    function showNotification(message) {
+        const notification = document.createElement('div');
+        notification.className = 'notification';
+        notification.textContent = message;
+        document.body.appendChild(notification);
+        
+        setTimeout(() => {
+            notification.classList.add('show');
+        }, 10);
+        
+        setTimeout(() => {
+            notification.classList.remove('show');
+            setTimeout(() => notification.remove(), 300);
+        }, 2000);
+    }
+    
+    loadRestaurant();
+    loadMenu();
+</script>
+{% endblock %}

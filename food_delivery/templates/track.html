@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+
+{% block title %}Track Order - FoodExpress{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1>Track Your Order</h1>
+    
+    <div class="tracking-container">
+        <div class="order-info" id="order-info">
+            <div class="loading">Loading order details...</div>
+        </div>
+        
+        <div class="tracking-map-container">
+            <div id="tracking-map" style="height: 500px; border-radius: 8px;"></div>
+        </div>
+        
+        <div class="delivery-info" id="delivery-info">
+            <h3>Delivery Status</h3>
+            <div class="loading">Loading delivery information...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const orderId = {{ order_id }};
+    let map, customerMarker, driverMarker;
+    let socket;
+    
+    function initTrackingMap() {
+        map = L.map('tracking-map').setView([40.7128, -74.0060], 13);
+        
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+    }
+    
+    async function loadOrderDetails() {
+        try {
+            const response = await fetch(`/api/order/${orderId}`);
+            const order = await response.json();
+            
+            const orderInfoDiv = document.getElementById('order-info');
+            orderInfoDiv.innerHTML = `
+                <h3>Order #${order.id}</h3>
+                <p><strong>Customer:</strong> ${order.customer_name}</p>
+                <p><strong>Phone:</strong> ${order.customer_phone}</p>
+                <p><strong>Delivery Address:</strong> ${order.delivery_address}</p>
+                <p><strong>Total:</strong> $${order.total_amount.toFixed(2)}</p>
+                <div class="status-badge status-${order.status}">${order.status.toUpperCase()}</div>
+                
+                <h4>Order Items:</h4>
+                <ul class="order-items-list">
+                    ${order.items.map(item => `
+                        <li>${item.menu_item.name} x ${item.quantity} - $${item.price.toFixed(2)}</li>
+                    `).join('')}
+                </ul>
+            `;
+            
+            if (order.delivery_lat && order.delivery_lng) {
+                customerMarker = L.marker([order.delivery_lat, order.delivery_lng], {
+                    icon: L.divIcon({
+                        className: 'custom-marker',
+                        html: '<div style="background: #4CAF50; color: white; padding: 5px 10px; border-radius: 20px; font-weight: bold;">📍 You</div>',
+                        iconSize: [60, 30]
+                    })
+                }).addTo(map);
+                
+                map.setView([order.delivery_lat, order.delivery_lng], 14);
+            }
+        } catch (error) {
+            console.error('Error loading order:', error);
+        }
+    }
+    
+    async function loadDeliveryTracking() {
+        try {
+            const response = await fetch(`/api/order/${orderId}/tracking`);
+            const tracking = await response.json();
+            
+            updateDeliveryInfo(tracking);
+            
+            if (tracking.current_lat && tracking.current_lng) {
+                updateDriverLocation(tracking.current_lat, tracking.current_lng);
+            }
+        } catch (error) {
+            console.error('Error loading tracking:', error);
+        }
+    }
+    
+    function updateDeliveryInfo(tracking) {
+        const deliveryInfoDiv = document.getElementById('delivery-info');
+        deliveryInfoDiv.innerHTML = `
+            <h3>Delivery Status</h3>
+            <p><strong>Driver:</strong> ${tracking.driver_name || 'Assigning...'}</p>
+            ${tracking.driver_phone ? `<p><strong>Phone:</strong> ${tracking.driver_phone}</p>` : ''}
+            <p><strong>Estimated Time:</strong> ${tracking.estimated_time || 'Calculating...'}</p>
+            <p class="last-updated">Last updated: ${new Date(tracking.last_updated).toLocaleTimeString()}</p>
+        `;
+    }
+    
+    function updateDriverLocation(lat, lng) {
+        if (driverMarker) {
+            map.removeLayer(driverMarker);
+        }
+        
+        driverMarker = L.marker([lat, lng], {
+            icon: L.divIcon({
+                className: 'custom-marker',
+                html: '<div style="background: #FF5722; color: white; padding: 5px 10px; border-radius: 20px; font-weight: bold;">🏍️ Driver</div>',
+                iconSize: [80, 30]
+            })
+        }).addTo(map);
+        
+        if (customerMarker) {
+            const bounds = L.latLngBounds([
+                [lat, lng],
+                customerMarker.getLatLng()
+            ]);
+            map.fitBounds(bounds, { padding: [50, 50] });
+        }
+    }
+    
+    function initWebSocket() {
+        socket = io();
+        
+        socket.on('connect', function() {
+            console.log('Connected to server');
+            socket.emit('join_order', { order_id: orderId });
+        });
+        
+        socket.on('location_update', function(data) {
+            console.log('Location update:', data);
+            updateDriverLocation(data.lat, data.lng);
+            
+            const tracking = {
+                driver_name: data.driver_name,
+                driver_phone: data.driver_phone,
+                estimated_time: data.estimated_time,
+                last_updated: new Date().toISOString()
+            };
+            updateDeliveryInfo(tracking);
+        });
+        
+        socket.on('order_status_update', function(data) {
+            console.log('Status update:', data);
+            loadOrderDetails();
+        });
+    }
+    
+    initTrackingMap();
+    loadOrderDetails();
+    loadDeliveryTracking();
+    initWebSocket();
+</script>
+{% endblock %}
